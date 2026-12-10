@@ -1,0 +1,77 @@
+# pvc pra guardar os dados do mysql no disco e nao perder tudo quando o pod morrer
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-pvc
+spec:
+  # so um pod pode montar esse volume pra leitura e escrita por vez
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      # pede 1gb de espaco pro banco
+      storage: 1Gi
+---
+# deployment que mantem o container do mysql rodando
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: database
+spec:
+  # so 1 replica pq mysql com varias replicas precisaria configurar replicacao
+  replicas: 1
+  # mata o pod antigo antes de subir outro pra nao dar conflito no volume do mysql
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: database
+  template:
+    metadata:
+      labels:
+        app: database
+    spec:
+      containers:
+        - name: database
+          # imagem oficial do mysql 8 (essa sim baixa do docker hub normalmente)
+          image: mysql:8.0
+          ports:
+            - containerPort: 3306
+          # variaveis que a imagem do mysql usa pra criar o banco e o usuario sozinha
+          # substitui aqueles comandos mysql -e que ficavam no vagrantfile
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              value: "root"
+            - name: MYSQL_DATABASE
+              value: "nas_db"
+            - name: MYSQL_USER
+              value: "nas_user"
+            - name: MYSQL_PASSWORD
+              value: "senha123"
+          # so marca o pod como pronto quando a porta 3306 estiver respondendo
+          readinessProbe:
+            tcpSocket:
+              port: 3306
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          # monta o volume persistente na pasta onde o mysql salva as tabelas
+          volumeMounts:
+            - name: mysql-data
+              mountPath: /var/lib/mysql
+      # liga o volume do pod no pvc mysql-pvc criado la em cima
+      volumes:
+        - name: mysql-data
+          persistentVolumeClaim:
+            claimName: mysql-pvc
+---
+# service que da um endereco fixo e dns "database" pro backend conseguir achar o banco sem ip fixo
+apiVersion: v1
+kind: Service
+metadata:
+  name: database
+spec:
+  selector:
+    app: database
+  ports:
+    - port: 3306
+      targetPort: 3306

@@ -1,0 +1,38 @@
+# deployment do frontend com 3 pods
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: nas-frontend:latest
+          imagePullPolicy: Never # imagem criada dentro do minikube, nao baixa do docker hub
+          ports:
+            - containerPort: 80
+          # so manda trafego pro pod quando o nginx estiver respondendo
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+---
+# service que da um nome fixo pros 3 pods
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+spec:
+  selector:
+    app: frontend
+  ports:
+    - port: 80
+      targetPort: 80
