@@ -1,0 +1,112 @@
+# Pipeline de CI do projeto NAS
+# Roda todos os testes a cada push ou pull request na main.
+# Ordem: unit -> integration -> e2e (cada job so roda se o anterior passar).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # 1) Testes unitarios: funcoes isoladas, sem banco e sem rede
+  unit:
+    runs-on: ubuntu-latest # runner do GitHub (VM Linux temporaria)
+    steps:
+      - uses: actions/checkout@v4 # baixa o codigo do repositorio
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: Rodar testes unitarios
+        run: python -m pytest tests/unit -v
+        working-directory: backend
+
+  # 2) Testes de integracao: API + MySQL de verdade
+  integration:
+    needs: unit
+    runs-on: ubuntu-latest
+    # container extra que roda junto com o job, so para os testes
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: nas_db
+          MYSQL_USER: nas_user
+          MYSQL_PASSWORD: senha123
+        ports:
+          - 3306:3306
+        # so libera o job quando o MySQL estiver aceitando conexoes
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    # variaveis lidas pelo backend/app/config.py
+    env:
+      DB_HOST: 127.0.0.1
+      STORAGE_PATH: /tmp/nas-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: Rodar testes de integracao
+        run: python -m pytest tests/integration -v
+        working-directory: backend
+
+  # 3) Testes E2E: sobe o sistema inteiro no Minikube dentro do runner
+  #    e testa pelo Ingress, como um usuario faria
+  e2e:
+    needs: integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar e iniciar o Minikube
+        uses: medyagh/setup-minikube@latest
+
+      - name: Habilitar o Ingress NGINX
+        run: minikube addons enable ingress
+
+      - name: Esperar o Ingress Controller ficar pronto
+        run: kubectl wait -n ingress-nginx --for=condition=ready pod -l app.kubernetes.io/component=controller --timeout=180s
+
+      - name: Construir as imagens dentro do Minikube
+        run: |
+          minikube image build -t nas-backend:latest ./backend
+          minikube image build -t nas-frontend:latest ./frontend
+
+      - name: Aplicar os manifests do Kubernetes
+        run: kubectl apply -f k8s/
+
+      - name: Esperar os Deployments ficarem prontos
+        run: |
+          kubectl rollout status deployment/database --timeout=300s
+          kubectl rollout status deployment/backend  --timeout=300s
+          kubectl rollout status deployment/frontend --timeout=300s
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias dos testes E2E
+        run: pip install pytest requests
+
+      - name: Rodar testes E2E
+        run: BASE_URL=http://$(minikube ip) python -m pytest e2e -v
+
+      # so roda se algo falhar: mostra o estado do cluster para achar o erro
+      - name: Diagnostico (em caso de falha)
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl get ingress
+          kubectl logs deployment/backend --tail=100 || true
+          kubectl logs deployment/frontend --tail=50 || true
+          kubectl logs deployment/database --tail=50 || true
