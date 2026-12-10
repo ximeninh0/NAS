@@ -1,0 +1,85 @@
+# pvc que substitui a vm de storage nfs do projeto 1 pra guardar os arquivos enviados
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: storage-pvc
+spec:
+  # um pod por vez montando o volume pra ler e gravar
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      # 2gb pros arquivos do nas
+      storage: 2Gi
+---
+# deployment da api em fastapi
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  # 1 pod so ja atende o projeto e evita briga pelo volume readwriteonce
+  replicas: 1
+  # garante que o pod antigo pare antes do novo subir pra nao dar problema montando o volume
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: nas-backend:latest
+          # never pq a imagem e buildada dentro do proprio minikube, nao existe no docker hub
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8000
+          # variaveis de ambiente que o config.py do backend le
+          # se o banco ainda nao subiu o pod cai e o k8s reinicia sozinho ate conectar
+          env:
+            - name: DB_HOST
+              value: "database"
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_USER
+              value: "nas_user"
+            - name: DB_PASSWORD
+              value: "senha123"
+            - name: DB_NAME
+              value: "nas_db"
+            - name: STORAGE_PATH
+              value: "/mnt/nas"
+            - name: JWT_SECRET
+              value: "segredo-projeto3"
+          # checa se a api ta de pe antes de liberar o trafego pro pod
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          # monta o volume persistente em /mnt/nas onde os arquivos ficam salvos
+          volumeMounts:
+            - name: nas-storage
+              mountPath: /mnt/nas
+      # referencia pro pvc de storage criado acima
+      volumes:
+        - name: nas-storage
+          persistentVolumeClaim:
+            claimName: storage-pvc
+---
+# service do backend, o nginx do frontend manda o /api/ pra http://backend:8000 usando esse nome
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+spec:
+  selector:
+    app: backend
+  ports:
+    - port: 8000
+      targetPort: 8000

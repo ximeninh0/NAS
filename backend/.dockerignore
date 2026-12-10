@@ -1,0 +1,16 @@
+# coisa que nao precisa ir pro build da imagem do docker
+
+# cache do python
+__pycache__
+**/__pycache__
+*.pyc
+
+# variaveis locais da maquina (no k8s vem pelo yaml)
+.env
+
+# testes nao precisam rodar dentro da imagem final
+tests
+.pytest_cache
+
+# ambiente virtual local pra nao deixar o build gigante
+venv

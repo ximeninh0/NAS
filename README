@@ -3,3 +3,45 @@
 ## Dependencies
 
 Node.js
+
+## Como rodar no Minikube
+
+Pré-requisitos: Docker Desktop, Minikube e kubectl instalados.
+
+```bash
+# sobe o cluster local do minikube usando docker
+minikube start --driver=docker
+
+# ativa o addon do ingress nginx pra rotear e balancear o frontend
+minikube addons enable ingress
+
+# constroi as imagens do backend e do frontend dentro do proprio minikube
+minikube image build -t nas-backend:latest ./backend
+minikube image build -t nas-frontend:latest ./frontend
+
+# aplica todos os manifestos do kubernetes em ordem (banco, backend, frontend, ingress)
+kubectl apply -f k8s/
+
+# confere se subiram 1 database, 1 backend e 3 frontend todos em running
+kubectl get pods
+
+# confere se o nas-ingress foi criado
+kubectl get ingress
+
+# no linux: abrir http://$(minikube ip)
+# no windows/mac: rodar "minikube tunnel" em outro terminal e abrir http://127.0.0.1
+```
+
+Para apagar os recursos do cluster:
+
+```bash
+# remove todos os objetos criados no k8s
+kubectl delete -f k8s/
+```
+
+Para desligar o Minikube:
+
+```bash
+# para a vm/container do minikube
+minikube stop
+```
