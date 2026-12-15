@@ -89,6 +89,7 @@ def test_fluxo_completo_usuario():
     r = requests.get(f"{API}/files/{file_id}/download", headers=headers, timeout=TIMEOUT)
     assert r.status_code == 200
     assert r.content == conteudo
+    print("quero ferias")
 
 
 def test_ingress_balanceia_entre_pods():
